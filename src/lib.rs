@@ -1,0 +1,346 @@
+//! Queued real-time gross settlement with an exact liquidity-saving offset.
+//!
+//! Amounts are minor units. A payment is either settled in full or left
+//! queued. See the crate README for the batch rule.
+
+mod solve;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+/// Default node budget for [`Clearing::resolve`]. One million is enough for
+/// the queues an intraday offset cycle actually sees (tens of banks, short
+/// prefixes). Raise it with [`Clearing::resolve_with`] when it is not.
+pub const DEFAULT_BUDGET: u64 = 1_000_000;
+
+/// Why a mutation was refused. A refused call changes nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Empty, too long, or not a token (`A-Z a-z 0-9 . _ - :`, 1 to 64 bytes).
+    BadName,
+    /// This participant is already open.
+    DuplicateParticipant,
+    /// No participant by that name.
+    UnknownParticipant,
+    /// Sender and receiver are the same bank.
+    SameParty,
+    /// Amount was zero.
+    ZeroAmount,
+    /// This payment id was already submitted, settled, or cancelled.
+    DuplicatePayment,
+    /// Cancel target is unknown or already settled.
+    NotQueued,
+    /// Opening balance is below `-credit_limit`, or a sum does not fit in `i128`.
+    Limit,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Error::BadName => "bad name",
+            Error::DuplicateParticipant => "duplicate participant",
+            Error::UnknownParticipant => "unknown participant",
+            Error::SameParty => "sender and receiver are the same",
+            Error::ZeroAmount => "amount is zero",
+            Error::DuplicatePayment => "duplicate payment id",
+            Error::NotQueued => "payment is not queued",
+            Error::Limit => "balance is outside the credit line",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// One payment instruction. Not a message, not a posting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Payment {
+    pub id: String,
+    pub sender: String,
+    pub receiver: String,
+    pub amount: u64,
+    pub priority: u8,
+}
+
+/// A payment that cleared in some batch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settlement {
+    pub batch: u64,
+    pub payment: Payment,
+}
+
+/// Result of one offset attempt.
+///
+/// `complete` means the batch is the optimum under the rule in the README.
+/// If it is false, nothing was settled: the queue and the positions are
+/// unchanged, and the call should be repeated with a larger budget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    /// `0` when nothing settled. Otherwise the batch number, starting at 1.
+    pub batch: u64,
+    pub settled: Vec<String>,
+    pub amount: u128,
+    pub nodes: u64,
+    pub complete: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Slot {
+    payment: Payment,
+    seq: u64,
+}
+
+/// One currency, one thread, in memory.
+///
+/// Balances move only when a proven batch settles, or when funds are injected.
+/// The sum of positions is unchanged by [`Clearing::resolve`].
+#[derive(Clone, Debug)]
+pub struct Clearing {
+    names: Vec<String>,
+    index: BTreeMap<String, usize>,
+    position: Vec<i128>,
+    limit: Vec<u64>,
+    queue: Vec<Slot>,
+    settled: Vec<Settlement>,
+    seen: BTreeSet<String>,
+    next_seq: u64,
+    next_batch: u64,
+}
+
+impl Default for Clearing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Clearing {
+    pub fn new() -> Self {
+        Self {
+            names: Vec::new(),
+            index: BTreeMap::new(),
+            position: Vec::new(),
+            limit: Vec::new(),
+            queue: Vec::new(),
+            settled: Vec::new(),
+            seen: BTreeSet::new(),
+            next_seq: 1,
+            next_batch: 1,
+        }
+    }
+
+    /// Open a bank. `balance` may be negative down to `-credit_limit`.
+    pub fn open(&mut self, name: &str, balance: i64, credit_limit: u64) -> Result<(), Error> {
+        check_token(name)?;
+        if self.index.contains_key(name) {
+            return Err(Error::DuplicateParticipant);
+        }
+        let position = i128::from(balance);
+        let room = (credit_limit as i128)
+            .checked_add(position)
+            .ok_or(Error::Limit)?;
+        if room < 0 {
+            return Err(Error::Limit);
+        }
+        let id = self.names.len();
+        self.names.push(name.to_string());
+        self.index.insert(name.to_string(), id);
+        self.position.push(position);
+        self.limit.push(credit_limit);
+        Ok(())
+    }
+
+    /// Queue a payment. `priority` 0 is settled ahead of a higher number from
+    /// the same sender. Same priority keeps submission order.
+    pub fn submit(
+        &mut self,
+        id: &str,
+        sender: &str,
+        receiver: &str,
+        amount: u64,
+        priority: u8,
+    ) -> Result<(), Error> {
+        check_token(id)?;
+        if self.seen.contains(id) {
+            return Err(Error::DuplicatePayment);
+        }
+        if amount == 0 {
+            return Err(Error::ZeroAmount);
+        }
+        let s = self.lookup(sender)?;
+        let r = self.lookup(receiver)?;
+        if s == r {
+            return Err(Error::SameParty);
+        }
+        self.seen.insert(id.to_string());
+        self.queue.push(Slot {
+            payment: Payment {
+                id: id.to_string(),
+                sender: sender.to_string(),
+                receiver: receiver.to_string(),
+                amount,
+                priority,
+            },
+            seq: self.next_seq,
+        });
+        self.next_seq += 1;
+        Ok(())
+    }
+
+    /// Drop a queued payment. Settled payments stay settled. The id is not reused.
+    pub fn cancel(&mut self, id: &str) -> Result<(), Error> {
+        let Some(pos) = self.queue.iter().position(|s| s.payment.id == id) else {
+            return Err(Error::NotQueued);
+        };
+        self.queue.remove(pos);
+        Ok(())
+    }
+
+    /// Central-bank funds. Increases the position. Does not raise the credit line.
+    pub fn inject(&mut self, name: &str, amount: u64) -> Result<(), Error> {
+        if amount == 0 {
+            return Err(Error::ZeroAmount);
+        }
+        let id = self.lookup(name)?;
+        self.position[id] = self.position[id]
+            .checked_add(i128::from(amount))
+            .ok_or(Error::Limit)?;
+        Ok(())
+    }
+
+    pub fn resolve(&mut self) -> Report {
+        self.resolve_with(DEFAULT_BUDGET)
+    }
+
+    /// Settle the optimum batch, or settle nothing if `budget` nodes are not enough.
+    pub fn resolve_with(&mut self, budget: u64) -> Report {
+        let n = self.names.len();
+        let avail: Vec<i128> = (0..n)
+            .map(|i| self.position[i].saturating_add(self.limit[i] as i128))
+            .collect();
+        let pays: Vec<solve::InPay<'_>> = self
+            .queue
+            .iter()
+            .map(|s| solve::InPay {
+                id: s.payment.id.as_str(),
+                sender: self.index[&s.payment.sender],
+                receiver: self.index[&s.payment.receiver],
+                amount: s.payment.amount,
+                priority: s.payment.priority,
+                seq: s.seq,
+            })
+            .collect();
+        let solved = solve::solve(n, &avail, &pays, budget);
+        if !solved.complete {
+            return Report {
+                batch: 0,
+                settled: Vec::new(),
+                amount: 0,
+                nodes: solved.nodes,
+                complete: false,
+            };
+        }
+
+        let mut next = self.position.clone();
+        let mut amount: u128 = 0;
+        let mut settled_ids = Vec::new();
+        for (i, slot) in self.queue.iter().enumerate() {
+            if !solved.take[i] {
+                continue;
+            }
+            let s = self.index[&slot.payment.sender];
+            let r = self.index[&slot.payment.receiver];
+            let amt = i128::from(slot.payment.amount);
+            next[s] -= amt;
+            next[r] += amt;
+            amount += u128::from(slot.payment.amount);
+            settled_ids.push(slot.payment.id.clone());
+        }
+        for (i, pos) in next.iter().enumerate() {
+            let room = pos + self.limit[i] as i128;
+            assert!(room >= 0, "offset breached a credit line");
+        }
+        assert_eq!(amount, solved.amount);
+
+        if settled_ids.is_empty() {
+            return Report {
+                batch: 0,
+                settled: Vec::new(),
+                amount: 0,
+                nodes: solved.nodes,
+                complete: true,
+            };
+        }
+
+        let batch = self.next_batch;
+        self.next_batch += 1;
+        self.position = next;
+        let mut kept = Vec::with_capacity(self.queue.len() - settled_ids.len());
+        for (i, slot) in self.queue.drain(..).enumerate() {
+            if solved.take[i] {
+                self.settled.push(Settlement {
+                    batch,
+                    payment: slot.payment,
+                });
+            } else {
+                kept.push(slot);
+            }
+        }
+        self.queue = kept;
+        Report {
+            batch,
+            settled: settled_ids,
+            amount,
+            nodes: solved.nodes,
+            complete: true,
+        }
+    }
+
+    pub fn position(&self, name: &str) -> Result<i128, Error> {
+        Ok(self.position[self.lookup(name)?])
+    }
+
+    pub fn credit_limit(&self, name: &str) -> Result<u64, Error> {
+        Ok(self.limit[self.lookup(name)?])
+    }
+
+    /// `position + credit_limit`. Never negative after a successful call.
+    pub fn available(&self, name: &str) -> Result<i128, Error> {
+        let id = self.lookup(name)?;
+        Ok(self.position[id] + self.limit[id] as i128)
+    }
+
+    pub fn participants(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().map(String::as_str)
+    }
+
+    pub fn queued(&self) -> impl Iterator<Item = &Payment> {
+        self.queue.iter().map(|s| &s.payment)
+    }
+
+    pub fn queue_len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn settled(&self) -> &[Settlement] {
+        &self.settled
+    }
+
+    fn lookup(&self, name: &str) -> Result<usize, Error> {
+        self.index
+            .get(name)
+            .copied()
+            .ok_or(Error::UnknownParticipant)
+    }
+}
+
+fn check_token(s: &str) -> Result<(), Error> {
+    if s.is_empty() || s.len() > 64 {
+        return Err(Error::BadName);
+    }
+    if s.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':'))
+    {
+        Ok(())
+    } else {
+        Err(Error::BadName)
+    }
+}

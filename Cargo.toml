@@ -1,0 +1,11 @@
+[package]
+name = "gridlock"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Queued RTGS with an exact liquidity-saving offset. Minor units. A batch settles only when every bank stays inside its credit line."
+
+[[bin]]
+name = "gridlock"
+path = "src/main.rs"

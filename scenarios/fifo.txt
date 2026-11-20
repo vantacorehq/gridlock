@@ -1,0 +1,12 @@
+# A can afford 20. A cannot afford 50.
+# The 20 was submitted second, so it stays behind the 50.
+open A 30 0
+open B 0 0
+open C 0 0
+pay big A B 50
+pay small A C 20
+resolve
+show
+cancel big
+resolve
+show

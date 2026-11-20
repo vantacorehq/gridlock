@@ -1,0 +1,14 @@
+# Gross settlement clears the A/B pair and stops.
+# The offset also clears the C/D cycle in the same batch, and leaves
+# A's second payment queued: 100 does not fit in the 60 A has left.
+open A 100 0
+open B 0 0
+open C 0 0
+open D 0 0
+pay 1 A B 100
+pay 2 B A 60
+pay 3 A C 100
+pay 4 C D 50
+pay 5 D C 50
+resolve
+show

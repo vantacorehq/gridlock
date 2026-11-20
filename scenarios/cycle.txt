@@ -1,0 +1,10 @@
+# Three banks, no cash. None of these can settle alone.
+# Together each bank receives what it pays. The batch clears.
+open A 0 0
+open B 0 0
+open C 0 0
+pay 1 A B 400
+pay 2 B C 400
+pay 3 C A 400
+resolve
+show
