@@ -293,10 +293,10 @@ fn matches_a_brute_force_enumerator() {
         assert!(report.complete, "trial {trial} did not finish");
         assert_eq!(report.settled, expect.ids, "trial {trial}");
         assert_eq!(report.amount, expect.amount, "trial {trial}");
-        for i in 0..n {
+        for (i, expected_position) in expect.position.iter().enumerate().take(n) {
             assert_eq!(
                 c.position(&format!("b{i}")).unwrap(),
-                expect.position[i],
+                *expected_position,
                 "trial {trial} bank {i}"
             );
         }
