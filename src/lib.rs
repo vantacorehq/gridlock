@@ -26,6 +26,8 @@ pub enum Error {
     SameParty,
     /// Amount was zero.
     ZeroAmount,
+    /// An identifier or sequence counter is exhausted, or arithmetic cannot be represented.
+    Limit,
     /// This payment id was already submitted, settled, or cancelled.
     DuplicatePayment,
     /// Cancel target is unknown or already settled.
@@ -106,6 +108,16 @@ pub struct Clearing {
     next_batch: u64,
 }
 
+fn incomplete_report(nodes: u64) -> Report {
+    Report {
+        batch: 0,
+        settled: Vec::new(),
+        amount: 0,
+        nodes,
+        complete: false,
+    }
+}
+
 impl Default for Clearing {
     fn default() -> Self {
         Self::new()
@@ -170,6 +182,7 @@ impl Clearing {
         if s == r {
             return Err(Error::SameParty);
         }
+        let next_seq = self.next_seq.checked_add(1).ok_or(Error::Limit)?;
         self.seen.insert(id.to_string());
         self.queue.push(Slot {
             payment: Payment {
@@ -181,7 +194,7 @@ impl Clearing {
             },
             seq: self.next_seq,
         });
-        self.next_seq += 1;
+        self.next_seq = next_seq;
         Ok(())
     }
 
@@ -249,16 +262,34 @@ impl Clearing {
             let s = self.index[&slot.payment.sender];
             let r = self.index[&slot.payment.receiver];
             let amt = i128::from(slot.payment.amount);
-            next[s] -= amt;
-            next[r] += amt;
-            amount += u128::from(slot.payment.amount);
+            let Some(sender_next) = next[s].checked_sub(amt) else {
+                return incomplete_report(solved.nodes);
+            };
+            let Some(receiver_next) = next[r].checked_add(amt) else {
+                return incomplete_report(solved.nodes);
+            };
+            let Some(next_amount) = amount.checked_add(u128::from(slot.payment.amount)) else {
+                return incomplete_report(solved.nodes);
+            };
+            if settled_ids.try_reserve(1).is_err() {
+                return incomplete_report(solved.nodes);
+            }
+            next[s] = sender_next;
+            next[r] = receiver_next;
+            amount = next_amount;
             settled_ids.push(slot.payment.id.clone());
         }
         for (i, pos) in next.iter().enumerate() {
-            let room = pos + self.limit[i] as i128;
-            assert!(room >= 0, "offset breached a credit line");
+            let Some(room) = pos.checked_add(self.limit[i] as i128) else {
+                return incomplete_report(solved.nodes);
+            };
+            if room < 0 {
+                return incomplete_report(solved.nodes);
+            }
         }
-        assert_eq!(amount, solved.amount);
+        if amount != solved.amount {
+            return incomplete_report(solved.nodes);
+        }
 
         if settled_ids.is_empty() {
             return Report {
@@ -271,9 +302,17 @@ impl Clearing {
         }
 
         let batch = self.next_batch;
-        self.next_batch += 1;
+        let Some(next_batch) = self.next_batch.checked_add(1) else {
+            return incomplete_report(solved.nodes);
+        };
+        let mut kept = Vec::new();
+        if kept.try_reserve(self.queue.len() - settled_ids.len()).is_err() ||
+            self.settled.try_reserve(settled_ids.len()).is_err()
+        {
+            return incomplete_report(solved.nodes);
+        }
+        self.next_batch = next_batch;
         self.position = next;
-        let mut kept = Vec::with_capacity(self.queue.len() - settled_ids.len());
         for (i, slot) in self.queue.drain(..).enumerate() {
             if solved.take[i] {
                 self.settled.push(Settlement {
@@ -305,7 +344,9 @@ impl Clearing {
     /// `position + credit_limit`. Never negative after a successful call.
     pub fn available(&self, name: &str) -> Result<i128, Error> {
         let id = self.lookup(name)?;
-        Ok(self.position[id] + self.limit[id] as i128)
+        self.position[id]
+            .checked_add(self.limit[id] as i128)
+            .ok_or(Error::Limit)
     }
 
     pub fn participants(&self) -> impl Iterator<Item = &str> {
