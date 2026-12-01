@@ -304,8 +304,10 @@ impl Clearing {
             return incomplete_report(solved.nodes);
         };
         let mut kept = Vec::new();
-        if kept.try_reserve(self.queue.len() - settled_ids.len()).is_err() ||
-            self.settled.try_reserve(settled_ids.len()).is_err()
+        if kept
+            .try_reserve(self.queue.len() - settled_ids.len())
+            .is_err()
+            || self.settled.try_reserve(settled_ids.len()).is_err()
         {
             return incomplete_report(solved.nodes);
         }
