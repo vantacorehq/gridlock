@@ -26,13 +26,11 @@ pub enum Error {
     SameParty,
     /// Amount was zero.
     ZeroAmount,
-    /// An identifier or sequence counter is exhausted, or arithmetic cannot be represented.
-    Limit,
     /// This payment id was already submitted, settled, or cancelled.
     DuplicatePayment,
     /// Cancel target is unknown or already settled.
     NotQueued,
-    /// Opening balance is below `-credit_limit`, or a sum does not fit in `i128`.
+    /// Opening balance is below `-credit_limit`, arithmetic overflows, or a counter is exhausted.
     Limit,
 }
 
