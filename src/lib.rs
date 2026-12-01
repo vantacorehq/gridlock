@@ -44,7 +44,7 @@ impl fmt::Display for Error {
             Error::ZeroAmount => "amount is zero",
             Error::DuplicatePayment => "duplicate payment id",
             Error::NotQueued => "payment is not queued",
-            Error::Limit => "balance is outside the credit line",
+            Error::Limit => "balance, arithmetic, or sequence limit exceeded",
         })
     }
 }
@@ -221,7 +221,7 @@ impl Clearing {
         self.resolve_with(DEFAULT_BUDGET)
     }
 
-    /// Settle the optimum batch, or settle nothing if `budget` nodes are not enough.
+    /// Settle the optimum batch, or settle nothing if the budget is exhausted or arithmetic cannot be represented.
     pub fn resolve_with(&mut self, budget: u64) -> Report {
         let n = self.names.len();
         let avail: Vec<i128> = (0..n)
@@ -381,5 +381,64 @@ fn check_token(s: &str) -> Result<(), Error> {
         Ok(())
     } else {
         Err(Error::BadName)
+    }
+}
+
+#[cfg(test)]
+mod arithmetic_tests {
+    use super::{Clearing, Error};
+
+    #[test]
+    fn receiver_overflow_does_not_partially_settle_a_batch() {
+        let mut clearing = Clearing::new();
+        clearing.open("A", 100, 0).unwrap();
+        clearing.open("B", 0, 1).unwrap();
+        clearing.position[1] = i128::MAX;
+        clearing.submit("p", "A", "B", 1, 0).unwrap();
+
+        let report = clearing.resolve();
+        assert!(!report.complete);
+        assert!(report.settled.is_empty());
+        assert_eq!(clearing.position[0], 100);
+        assert_eq!(clearing.position[1], i128::MAX);
+        assert_eq!(clearing.queue_len(), 1);
+    }
+
+    #[test]
+    fn available_and_inject_report_i128_overflow() {
+        let mut clearing = Clearing::new();
+        clearing.open("A", 0, 1).unwrap();
+        clearing.position[0] = i128::MAX;
+        assert_eq!(clearing.available("A"), Err(Error::Limit));
+        assert_eq!(clearing.inject("A", 1), Err(Error::Limit));
+        assert_eq!(clearing.position[0], i128::MAX);
+    }
+
+    #[test]
+    fn exhausted_submission_sequence_does_not_consume_payment_id() {
+        let mut clearing = Clearing::new();
+        clearing.open("A", 10, 0).unwrap();
+        clearing.open("B", 0, 0).unwrap();
+        clearing.next_seq = u64::MAX;
+        assert_eq!(clearing.submit("p", "A", "B", 1, 0), Err(Error::Limit));
+        assert_eq!(clearing.queue_len(), 0);
+        clearing.next_seq = 1;
+        assert!(clearing.submit("p", "A", "B", 1, 0).is_ok());
+    }
+
+    #[test]
+    fn exhausted_batch_sequence_leaves_queue_and_positions_unchanged() {
+        let mut clearing = Clearing::new();
+        clearing.open("A", 10, 0).unwrap();
+        clearing.open("B", 0, 0).unwrap();
+        clearing.submit("p", "A", "B", 1, 0).unwrap();
+        clearing.next_batch = u64::MAX;
+
+        let report = clearing.resolve();
+        assert!(!report.complete);
+        assert!(report.settled.is_empty());
+        assert_eq!(clearing.position[0], 10);
+        assert_eq!(clearing.position[1], 0);
+        assert_eq!(clearing.queue_len(), 1);
     }
 }
