@@ -453,3 +453,21 @@ mod arithmetic_tests {
         assert_eq!(clearing.queue_len(), 1);
     }
 }
+
+
+#[cfg(test)]
+mod invariant_tests {
+    use super::*;
+
+    #[test]
+    fn inject_rejects_available_balance_overflow_without_mutation() {
+        let mut clearing = Clearing::new();
+        clearing.open("A", 0, 10).unwrap();
+        clearing.position[0] = i128::MAX - 10;
+        assert_eq!(clearing.available("A").unwrap(), i128::MAX);
+
+        assert_eq!(clearing.inject("A", 1), Err(Error::Limit));
+        assert_eq!(clearing.position("A").unwrap(), i128::MAX - 10);
+        assert_eq!(clearing.available("A").unwrap(), i128::MAX);
+    }
+}
