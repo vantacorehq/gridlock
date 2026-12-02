@@ -454,7 +454,6 @@ mod arithmetic_tests {
     }
 }
 
-
 #[cfg(test)]
 mod invariant_tests {
     use super::*;
