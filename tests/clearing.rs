@@ -201,6 +201,18 @@ fn unproven_batch_is_not_written() {
 }
 
 #[test]
+fn inject_rejects_available_balance_overflow_without_mutation() {
+    let mut c = Clearing::new();
+    c.open("A", 0, 10).unwrap();
+    c.position[0] = i128::MAX - 10;
+    assert_eq!(c.available("A").unwrap(), i128::MAX);
+
+    assert_eq!(c.inject("A", 1), Err(Error::Limit));
+    assert_eq!(c.position("A").unwrap(), i128::MAX - 10);
+    assert_eq!(c.available("A").unwrap(), i128::MAX);
+}
+
+#[test]
 fn refusals_do_not_move_state() {
     let mut c = Clearing::new();
     assert_eq!(c.open("", 0, 0), Err(Error::BadName));
