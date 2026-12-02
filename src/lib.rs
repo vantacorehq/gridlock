@@ -211,9 +211,12 @@ impl Clearing {
             return Err(Error::ZeroAmount);
         }
         let id = self.lookup(name)?;
-        self.position[id] = self.position[id]
+        let next = self.position[id]
             .checked_add(i128::from(amount))
             .ok_or(Error::Limit)?;
+        next.checked_add(i128::from(self.limit[id]))
+            .ok_or(Error::Limit)?;
+        self.position[id] = next;
         Ok(())
     }
 
@@ -224,9 +227,15 @@ impl Clearing {
     /// Settle the optimum batch, or settle nothing if the budget is exhausted or arithmetic cannot be represented.
     pub fn resolve_with(&mut self, budget: u64) -> Report {
         let n = self.names.len();
-        let avail: Vec<i128> = (0..n)
-            .map(|i| self.position[i].saturating_add(self.limit[i] as i128))
-            .collect();
+        let Some(avail) = self
+            .position
+            .iter()
+            .zip(&self.limit)
+            .map(|(&position, &limit)| position.checked_add(i128::from(limit)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return incomplete_report(0);
+        };
         let pays: Vec<solve::InPay<'_>> = self
             .queue
             .iter()
