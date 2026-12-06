@@ -259,7 +259,11 @@ impl Clearing {
             };
         }
 
-        let mut next = self.position.clone();
+        // Aggregate each participant's net flow before applying it. Applying
+        // transfers one by one can overflow an intermediate balance even when
+        // the simultaneous batch has a representable final balance.
+        let mut inbound = vec![0i128; n];
+        let mut outbound = vec![0i128; n];
         let mut amount: u128 = 0;
         let mut settled_ids = Vec::new();
         for (i, slot) in self.queue.iter().enumerate() {
@@ -269,10 +273,10 @@ impl Clearing {
             let s = self.index[&slot.payment.sender];
             let r = self.index[&slot.payment.receiver];
             let amt = i128::from(slot.payment.amount);
-            let Some(sender_next) = next[s].checked_sub(amt) else {
+            let Some(sender_out) = outbound[s].checked_add(amt) else {
                 return incomplete_report(solved.nodes);
             };
-            let Some(receiver_next) = next[r].checked_add(amt) else {
+            let Some(receiver_in) = inbound[r].checked_add(amt) else {
                 return incomplete_report(solved.nodes);
             };
             let Some(next_amount) = amount.checked_add(u128::from(slot.payment.amount)) else {
@@ -281,18 +285,26 @@ impl Clearing {
             if settled_ids.try_reserve(1).is_err() {
                 return incomplete_report(solved.nodes);
             }
-            next[s] = sender_next;
-            next[r] = receiver_next;
+            outbound[s] = sender_out;
+            inbound[r] = receiver_in;
             amount = next_amount;
             settled_ids.push(slot.payment.id.clone());
         }
-        for (i, pos) in next.iter().enumerate() {
+        let mut next = Vec::with_capacity(n);
+        for i in 0..n {
+            let Some(delta) = inbound[i].checked_sub(outbound[i]) else {
+                return incomplete_report(solved.nodes);
+            };
+            let Some(pos) = self.position[i].checked_add(delta) else {
+                return incomplete_report(solved.nodes);
+            };
             let Some(room) = pos.checked_add(self.limit[i] as i128) else {
                 return incomplete_report(solved.nodes);
             };
             if room < 0 {
                 return incomplete_report(solved.nodes);
             }
+            next.push(pos);
         }
         if amount != solved.amount {
             return incomplete_report(solved.nodes);
@@ -413,6 +425,23 @@ mod arithmetic_tests {
         assert_eq!(clearing.position[0], 100);
         assert_eq!(clearing.position[1], i128::MAX);
         assert_eq!(clearing.queue_len(), 1);
+    }
+
+    #[test]
+    fn simultaneous_inflow_and_outflow_do_not_overflow_intermediately() {
+        let mut clearing = Clearing::new();
+        clearing.open("A", 0, 0).unwrap();
+        clearing.open("B", 10, 0).unwrap();
+        clearing.position[0] = i128::MAX - 5;
+        clearing.submit("in", "B", "A", 10, 0).unwrap();
+        clearing.submit("out", "A", "B", 10, 0).unwrap();
+
+        let report = clearing.resolve();
+        assert!(report.complete);
+        assert_eq!(report.settled, vec!["in".to_string(), "out".to_string()]);
+        assert_eq!(report.amount, 20);
+        assert_eq!(clearing.position[0], i128::MAX - 5);
+        assert_eq!(clearing.position[1], 10);
     }
 
     #[test]
