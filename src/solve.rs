@@ -241,9 +241,11 @@ fn score_cuts<'a>(
 
 fn covered(avail: &[i128], inn: &[i128], out: &[i128]) -> bool {
     avail.iter().enumerate().all(|(b, &a)| {
-        a.checked_add(inn[b])
-            .and_then(|v| v.checked_sub(out[b]))
-            .is_some_and(|v| v >= 0)
+        if inn[b] >= out[b] {
+            a.checked_add(inn[b] - out[b]).is_some()
+        } else {
+            a >= out[b] - inn[b]
+        }
     })
 }
 
