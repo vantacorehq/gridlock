@@ -528,7 +528,7 @@ mod tests {
                 id: ids[1],
                 sender: 1,
                 receiver: 0,
-                amount: 5,
+                amount: 4,
                 priority: 0,
                 seq: 2,
             },
