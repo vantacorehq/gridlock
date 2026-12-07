@@ -415,7 +415,6 @@ impl<'a> Search<'a> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,7 +482,10 @@ mod tests {
             }
 
             let actual = solve(3, &avail, &pays, 100_000);
-            assert!(actual.complete, "case {case} exhausted an ample node budget");
+            assert!(
+                actual.complete,
+                "case {case} exhausted an ample node budget"
+            );
 
             let mut actual_ids = actual
                 .take
@@ -494,13 +496,14 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             actual_ids.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(b.1)));
-            let actual_ids = actual_ids
-                .into_iter()
-                .map(|(_, id)| id)
-                .collect::<Vec<_>>();
+            let actual_ids = actual_ids.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
 
             assert_eq!(actual.amount, expected.amount, "amount in case {case}");
-            assert_eq!(actual_ids.len() as u32, expected.count, "count in case {case}");
+            assert_eq!(
+                actual_ids.len() as u32,
+                expected.count,
+                "count in case {case}"
+            );
             assert_eq!(
                 actual_ids,
                 expected.ids.iter().map(String::as_str).collect::<Vec<_>>(),
