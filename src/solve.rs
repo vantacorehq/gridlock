@@ -432,7 +432,7 @@ mod tests {
             for sender in 0..3 {
                 for local in 0..2 {
                     seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    let amount = ((seed >> 32) % 9 + 1) as u64;
+                    let amount = (seed >> 32) % 9 + 1;
                     let priority = ((seed >> 16) % 3) as u8;
                     let receiver = (sender + 1 + ((seed >> 8) as usize % 2)) % 3;
                     let index = sender * 2 + local;
