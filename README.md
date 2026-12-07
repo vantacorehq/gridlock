@@ -1,62 +1,60 @@
-![gridlock](banner.svg)
+<p align="center">
+  <img src="banner.svg" alt="GRIDLOCK — liquidity-saving RTGS settlement" width="100%">
+</p>
 
-# gridlock
+# GRIDLOCK
 
-Queued RTGS with an exact liquidity-saving offset. Amounts are minor units (`u64`). One batch settles, or nothing in it does.
+**A queued RTGS clearing engine with deterministic liquidity-saving offset.**
 
-`mxmsg` parses the payment. `folio` books the posting. This crate answers the question those two do not: which queued payments can move together when no bank has the cash to go first.
+Gridlock evaluates queued payments as a simultaneous batch. A bank can receive funds inside the batch and reuse them to send another payment, allowing cycles to settle even when no participant has enough liquidity to go first in gross sequence.
 
-Clearing houses, RTGS operators and correspondent banks pay for this step. It is the intraday offset, not a demo ledger.
+Amounts are integer minor units (`u64`). A batch settles completely or not at all.
 
-## Rule
+## Settlement model
 
-Banks are opened with a position and a credit line. Liquidity is `position + credit line`. It is never left negative.
+Each bank has a position and a credit line. Available liquidity is constrained by:
 
-A payment is `(id, sender, receiver, amount, priority)`. Priority `0` is more urgent than `1`. Each sender has a queue ordered by `(priority, submission)`. A batch may take only a **prefix** of that queue. A later payment cannot jump an earlier one from the same sender. There is no partial fill.
-
-The batch is simultaneous. For every bank:
-
-```
-position + received − sent  ≥  −credit line
+```text
+position + received − sent >= −credit_line
 ```
 
-Gross settlement is the special case where each payment also has to stand alone, in queue order. A cycle or a bilateral net usually fails that test and passes this one. Money is reused inside the batch without a sequence.
+A payment consists of an id, sender, receiver, amount, and priority. Each sender's queue is ordered by `(priority, submission)`, where priority 0 is most urgent. A candidate batch may include only a prefix of each sender's queue; a later payment cannot bypass an earlier one from that sender. Partial fills are not supported.
 
-Among feasible batches the choice is:
+## Deterministic objective
 
-1. largest settled amount
-2. then most payments
-3. then the lexicographically smallest id list, in submission order
+Among feasible batches, Gridlock selects:
 
-The search is branch-and-bound over the prefixes. It is exponential. `resolve` uses a node budget (`DEFAULT_BUDGET`, one million). If the budget runs out, **nothing is written**: the queue and the positions stay as they were. Raise the budget and call again. An unproven batch is not settled.
+1. The greatest total settled amount.
+2. Then the greatest number of payments.
+3. Then the lexicographically smallest id list in submission order.
 
-If every queued payment already fits as one batch, that batch is optimal and no search is run.
+The search uses branch-and-bound over queue prefixes and is exponential in the worst case. `resolve` has a node budget (default one million). If the budget is exhausted, the result is incomplete and **no state is written**: queued payments and bank positions remain unchanged. Increase the budget and retry; an unproven batch is never settled.
 
-Settling does not change the sum of positions. Cancel drops a queued payment. Inject adds central-bank funds. Neither rewrites a settled payment. Payment ids are never reused.
+If all queued payments already fit into one batch, that batch is optimal and no search is needed.
 
-## What it is not
-
-Not a server, not ISO 20022, not multi-currency, not a general ledger. No clock, no interest on the credit line, no partial settlement, no gridlock auction. One thread: a `Clearing` is not safe to share without an external lock.
-
-## API
+## Example
 
 ```rust
-let mut c = gridlock::Clearing::new();
-c.open("A", 0, 0)?;
-c.open("B", 0, 0)?;
-c.open("C", 0, 0)?;
-c.submit("1", "A", "B", 400, 0)?;
-c.submit("2", "B", "C", 400, 0)?;
-c.submit("3", "C", "A", 400, 0)?;
-let report = c.resolve();
+let mut clearing = gridlock::Clearing::new();
+
+clearing.open("A", 0, 0)?;
+clearing.open("B", 0, 0)?;
+clearing.open("C", 0, 0)?;
+
+clearing.submit("1", "A", "B", 400, 0)?;
+clearing.submit("2", "B", "C", 400, 0)?;
+clearing.submit("3", "C", "A", 400, 0)?;
+
+let report = clearing.resolve();
 assert!(report.complete);
 assert_eq!(report.amount, 1200);
-assert_eq!(c.position("A")?, 0);
+assert_eq!(clearing.position("A")?, 0);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-Names and ids are tokens: `A-Z a-z 0-9 . _ - :`, 1 to 64 bytes.
+## Script interface
 
-## Script
+Run included scenarios:
 
 ```sh
 cargo run -- scenarios/cycle.txt
@@ -64,7 +62,9 @@ cargo run -- scenarios/offset.txt
 cargo run -- scenarios/fifo.txt
 ```
 
-```
+Commands:
+
+```text
 open NAME BALANCE CREDIT_LIMIT
 pay ID SENDER RECEIVER AMOUNT [PRIORITY]
 cancel ID
@@ -73,13 +73,23 @@ resolve [BUDGET]
 show
 ```
 
-## Build
+Names and ids are tokens containing `A-Z a-z 0-9 . _ - :`, from 1 to 64 bytes.
 
-```sh
+## State transitions
+
+Settlement preserves the sum of all bank positions. `cancel` removes a queued payment; `inject` adds central-bank funds. Neither operation rewrites an already settled payment. Payment ids are never reused.
+
+## Operating boundary
+
+Gridlock is a single-threaded clearing component. It is not a network server, ISO 20022 implementation, multi-currency engine, general ledger, or full RTGS platform. It does not model clocks, credit-line interest, partial settlement, or a gridlock auction.
+
+## Verification
+
+```bash
 cargo test
 ```
 
-No dependencies.
+No runtime dependencies.
 
 ## License
 
