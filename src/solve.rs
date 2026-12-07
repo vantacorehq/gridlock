@@ -425,12 +425,11 @@ mod tests {
         let mut seed = 0x9e37_79b9u64;
 
         for case in 0..256 {
-            let mut ids = Vec::with_capacity(6);
-            for i in 0..6 {
-                ids.push(format!("case-{case}-payment-{i}"));
-            }
-
+            let ids = (0..6)
+                .map(|i| format!("case-{case}-payment-{i}"))
+                .collect::<Vec<_>>();
             let mut pays = Vec::with_capacity(6);
+
             for sender in 0..3 {
                 for local in 0..2 {
                     seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -485,6 +484,7 @@ mod tests {
 
             let actual = solve(3, &avail, &pays, 100_000);
             assert!(actual.complete, "case {case} exhausted an ample node budget");
+
             let mut actual_ids = actual
                 .take
                 .iter()
@@ -494,11 +494,18 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             actual_ids.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(b.1)));
-            let actual_ids = actual_ids.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
+            let actual_ids = actual_ids
+                .into_iter()
+                .map(|(_, id)| id)
+                .collect::<Vec<_>>();
 
             assert_eq!(actual.amount, expected.amount, "amount in case {case}");
             assert_eq!(actual_ids.len() as u32, expected.count, "count in case {case}");
-            assert_eq!(actual_ids, expected.ids, "tie-break in case {case}");
+            assert_eq!(
+                actual_ids,
+                expected.ids.iter().map(String::as_str).collect::<Vec<_>>(),
+                "tie-break in case {case}"
+            );
         }
     }
 
@@ -506,8 +513,22 @@ mod tests {
     fn zero_budget_never_applies_an_unproven_batch() {
         let ids = ["a", "b"];
         let pays = [
-            InPay { id: ids[0], sender: 0, receiver: 1, amount: 5, priority: 0, seq: 1 },
-            InPay { id: ids[1], sender: 1, receiver: 0, amount: 5, priority: 0, seq: 2 },
+            InPay {
+                id: ids[0],
+                sender: 0,
+                receiver: 1,
+                amount: 5,
+                priority: 0,
+                seq: 1,
+            },
+            InPay {
+                id: ids[1],
+                sender: 1,
+                receiver: 0,
+                amount: 5,
+                priority: 0,
+                seq: 2,
+            },
         ];
         let out = solve(2, &[0, 0], &pays, 0);
         assert!(!out.complete);
