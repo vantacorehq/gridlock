@@ -414,3 +414,103 @@ impl<'a> Search<'a> {
         self.partial_count -= 1;
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branch_and_bound_matches_exhaustive_prefix_enumeration() {
+        let mut seed = 0x9e37_79b9u64;
+
+        for case in 0..256 {
+            let mut ids = Vec::with_capacity(6);
+            for i in 0..6 {
+                ids.push(format!("case-{case}-payment-{i}"));
+            }
+
+            let mut pays = Vec::with_capacity(6);
+            for sender in 0..3 {
+                for local in 0..2 {
+                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    let amount = ((seed >> 32) % 9 + 1) as u64;
+                    let priority = ((seed >> 16) % 3) as u8;
+                    let receiver = (sender + 1 + ((seed >> 8) as usize % 2)) % 3;
+                    let index = sender * 2 + local;
+                    pays.push(InPay {
+                        id: &ids[index],
+                        sender,
+                        receiver,
+                        amount,
+                        priority,
+                        seq: index as u64 + 1,
+                    });
+                }
+            }
+
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let avail = [
+                ((seed >> 8) % 12) as i128,
+                ((seed >> 24) % 12) as i128,
+                ((seed >> 40) % 12) as i128,
+            ];
+
+            let mut aq = vec![Vec::new(); 3];
+            for (index, payment) in pays.iter().enumerate() {
+                aq[payment.sender].push(index);
+            }
+            for queue in &mut aq {
+                queue.sort_by(|&a, &b| {
+                    pays[a]
+                        .priority
+                        .cmp(&pays[b].priority)
+                        .then(pays[a].seq.cmp(&pays[b].seq))
+                });
+            }
+
+            let mut expected = Best::empty(3);
+            for a in 0..=2u32 {
+                for b in 0..=2u32 {
+                    for c in 0..=2u32 {
+                        let cuts = vec![a, b, c];
+                        if let Some(score) = score_cuts(&pays, &aq, &avail, &cuts) {
+                            if expected.beats(score.amount, score.count, &score.ids) {
+                                expected.adopt(score, cuts);
+                            }
+                        }
+                    }
+                }
+            }
+
+            let actual = solve(3, &avail, &pays, 100_000);
+            assert!(actual.complete, "case {case} exhausted an ample node budget");
+            let mut actual_ids = actual
+                .take
+                .iter()
+                .enumerate()
+                .filter_map(|(index, selected)| {
+                    selected.then_some((pays[index].seq, pays[index].id))
+                })
+                .collect::<Vec<_>>();
+            actual_ids.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(b.1)));
+            let actual_ids = actual_ids.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
+
+            assert_eq!(actual.amount, expected.amount, "amount in case {case}");
+            assert_eq!(actual_ids.len() as u32, expected.count, "count in case {case}");
+            assert_eq!(actual_ids, expected.ids, "tie-break in case {case}");
+        }
+    }
+
+    #[test]
+    fn zero_budget_never_applies_an_unproven_batch() {
+        let ids = ["a", "b"];
+        let pays = [
+            InPay { id: ids[0], sender: 0, receiver: 1, amount: 5, priority: 0, seq: 1 },
+            InPay { id: ids[1], sender: 1, receiver: 0, amount: 5, priority: 0, seq: 2 },
+        ];
+        let out = solve(2, &[0, 0], &pays, 0);
+        assert!(!out.complete);
+        assert!(out.take.iter().all(|selected| !selected));
+    }
+}
