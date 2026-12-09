@@ -1,26 +1,22 @@
-<p align="center">
-  <img src="banner.svg" alt="GRIDLOCK — liquidity-saving RTGS settlement" width="100%">
-</p>
-
 # GRIDLOCK
 
-**A queued RTGS clearing engine with deterministic liquidity-saving offset.**
+A deterministic queued-clearing engine for liquidity-saving batch settlement.
 
-Gridlock evaluates queued payments as a simultaneous batch. A bank can receive funds inside the batch and reuse them to send another payment, allowing cycles to settle even when no participant has enough liquidity to go first in gross sequence.
+Gridlock evaluates queued payments as a simultaneous batch. Funds received inside a candidate batch can be reused to fund another payment, allowing cycles to settle even when no participant has enough liquidity to send first in gross sequence.
 
-Amounts are integer minor units (`u64`). A batch settles completely or not at all.
+Amounts use integer minor units (`u64`). A batch either settles completely or leaves the state unchanged.
 
 ## Settlement model
 
-Each bank has a position and a credit line. Available liquidity is constrained by:
+Each bank has a position and a credit line. A candidate batch is feasible when every bank satisfies:
 
 ```text
-position + received − sent >= −credit_line
+position + received - sent >= -credit_line
 ```
 
-A payment consists of an id, sender, receiver, amount, and priority. Each sender's queue is ordered by `(priority, submission)`, where priority 0 is most urgent. A candidate batch may include only a prefix of each sender's queue; a later payment cannot bypass an earlier one from that sender. Partial fills are not supported.
+Each payment has an id, sender, receiver, amount, and priority. A sender's queue is ordered by `(priority, submission)`, with priority 0 most urgent. A batch may include only a prefix of each sender's queue; later payments cannot bypass earlier payments from the same sender. Partial fills are not supported.
 
-## Deterministic objective
+## Deterministic selection
 
 Among feasible batches, Gridlock selects:
 
@@ -28,11 +24,11 @@ Among feasible batches, Gridlock selects:
 2. Then the greatest number of payments.
 3. Then the lexicographically smallest id list in submission order.
 
-The search uses branch-and-bound over queue prefixes and is exponential in the worst case. `resolve` has a node budget (default one million). If the budget is exhausted, the result is incomplete and **no state is written**: queued payments and bank positions remain unchanged. Increase the budget and retry; an unproven batch is never settled.
+Search uses branch-and-bound over queue prefixes and is exponential in the worst case. `resolve` has a node budget (one million by default). If the budget is exhausted, the result is incomplete and **no state is written**. Increase the budget and retry; an unproven batch is never settled.
 
-If all queued payments already fit into one batch, that batch is optimal and no search is needed.
+If all queued payments fit in one batch, that batch is optimal and no search is needed.
 
-## Example
+## Rust example
 
 ```rust
 let mut clearing = gridlock::Clearing::new();
@@ -52,9 +48,9 @@ assert_eq!(clearing.position("A")?, 0);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-## Script interface
+## Scenario runner
 
-Run included scenarios:
+Run the included scenarios:
 
 ```sh
 cargo run -- scenarios/cycle.txt
@@ -62,7 +58,7 @@ cargo run -- scenarios/offset.txt
 cargo run -- scenarios/fifo.txt
 ```
 
-Commands:
+The command language supports:
 
 ```text
 open NAME BALANCE CREDIT_LIMIT
@@ -73,15 +69,13 @@ resolve [BUDGET]
 show
 ```
 
-Names and ids are tokens containing `A-Z a-z 0-9 . _ - :`, from 1 to 64 bytes.
+Names and ids are 1–64 byte tokens containing letters, digits, `. _ - :`.
 
-## State transitions
+## State invariants and scope
 
-Settlement preserves the sum of all bank positions. `cancel` removes a queued payment; `inject` adds central-bank funds. Neither operation rewrites an already settled payment. Payment ids are never reused.
+Settlement preserves the sum of all bank positions. `cancel` removes a queued payment; `inject` adds central-bank funds. Payment ids are never reused.
 
-## Operating boundary
-
-Gridlock is a single-threaded clearing component. It is not a network server, ISO 20022 implementation, multi-currency engine, general ledger, or full RTGS platform. It does not model clocks, credit-line interest, partial settlement, or a gridlock auction.
+Gridlock is a single-threaded clearing component. It is not a network server, ISO 20022 implementation, multi-currency engine, general ledger, or complete RTGS platform. It does not model clocks, credit-line interest, partial settlement, or a gridlock auction.
 
 ## Verification
 
