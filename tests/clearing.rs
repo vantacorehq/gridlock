@@ -217,6 +217,29 @@ fn batch_cancel_is_atomic_and_deduplicates_requested_ids() {
 }
 
 #[test]
+fn batch_cancel_scales_to_large_queues_and_preserves_remaining_order() {
+    let mut c = Clearing::new();
+    c.open("A", 20_000, 0).unwrap();
+    c.open("B", 0, 0).unwrap();
+    c.open("C", 0, 0).unwrap();
+    for i in 0..10_000 {
+        let receiver = if i % 2 == 0 { "B" } else { "C" };
+        c.submit(&format!("p{i}"), "A", receiver, 1, 0).unwrap();
+    }
+
+    let ids: Vec<String> = (0..10_000)
+        .step_by(2)
+        .map(|i| format!("p{i}"))
+        .collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    assert_eq!(c.cancel_many(refs), Ok(5_000));
+    assert_eq!(c.queue_len(), 5_000);
+    assert!(c.queued().all(|payment| {
+        payment.id[1..].parse::<usize>().is_ok_and(|i| i % 2 == 1)
+    }));
+}
+
+#[test]
 fn refusals_do_not_move_state() {
     let mut c = Clearing::new();
     assert_eq!(c.open("", 0, 0), Err(Error::BadName));
