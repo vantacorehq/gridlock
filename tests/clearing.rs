@@ -201,6 +201,22 @@ fn unproven_batch_is_not_written() {
 }
 
 #[test]
+fn batch_cancel_is_atomic_and_deduplicates_requested_ids() {
+    let mut c = Clearing::new();
+    c.open("A", 100, 0).unwrap();
+    c.open("B", 0, 0).unwrap();
+    c.open("C", 0, 0).unwrap();
+    c.submit("p1", "A", "B", 10, 0).unwrap();
+    c.submit("p2", "A", "C", 20, 0).unwrap();
+
+    assert_eq!(c.cancel_many(["p1", "missing"]), Err(Error::NotQueued));
+    assert_eq!(queued(&c), vec!["p1".to_string(), "p2".to_string()]);
+    assert_eq!(c.cancel_many(["p1", "p1"]), Ok(1));
+    assert_eq!(queued(&c), vec!["p2".to_string()]);
+    assert_eq!(c.cancel_many(std::iter::empty()), Ok(0));
+}
+
+#[test]
 fn refusals_do_not_move_state() {
     let mut c = Clearing::new();
     assert_eq!(c.open("", 0, 0), Err(Error::BadName));
