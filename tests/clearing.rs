@@ -213,7 +213,7 @@ fn batch_cancel_is_atomic_and_deduplicates_requested_ids() {
     assert_eq!(queued(&c), vec!["p1".to_string(), "p2".to_string()]);
     assert_eq!(c.cancel_many(["p1", "p1"]), Ok(1));
     assert_eq!(queued(&c), vec!["p2".to_string()]);
-    assert_eq!(c.cancel_many(std::iter::empty()), Ok(0));
+    assert_eq!(c.cancel_many(std::iter::empty::<&str>()), Ok(0));
 }
 
 #[test]
