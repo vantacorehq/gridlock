@@ -216,10 +216,12 @@ impl Clearing {
         ids: impl IntoIterator<Item = &'a str>,
     ) -> Result<usize, Error> {
         let ids: BTreeSet<&str> = ids.into_iter().collect();
-        if ids
+        let queued: BTreeSet<&str> = self
+            .queue
             .iter()
-            .any(|id| !self.queue.iter().any(|slot| slot.payment.id == *id))
-        {
+            .map(|slot| slot.payment.id.as_str())
+            .collect();
+        if !ids.is_subset(&queued) {
             return Err(Error::NotQueued);
         }
         let before = self.queue.len();
