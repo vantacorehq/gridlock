@@ -290,14 +290,17 @@ fn sum(c: &Clearing) -> i128 {
 #[test]
 fn matches_a_brute_force_enumerator() {
     let mut rng = 0x5eed_1234_u64;
-    for trial in 0..50 {
+    for trial in 0..2_000 {
         let n = 2 + (lcg(&mut rng) % 3) as usize;
         let mut c = Clearing::new();
         let mut balance = Vec::new();
         let mut limit = Vec::new();
         for i in 0..n {
-            let b = (lcg(&mut rng) % 25) as i64;
-            let lim = lcg(&mut rng) % 8;
+            // Include negative positions covered by credit lines, not only
+            // non-negative opening balances.
+            let b = (lcg(&mut rng) % 101) as i64 - 50;
+            let minimum_limit = if b < 0 { (-b) as u64 } else { 0 };
+            let lim = minimum_limit + lcg(&mut rng) % 32;
             c.open(&format!("b{i}"), b, lim).unwrap();
             balance.push(b);
             limit.push(lim);
@@ -310,7 +313,7 @@ fn matches_a_brute_force_enumerator() {
             if r == s {
                 r = (r + 1) % n;
             }
-            let amount = 1 + lcg(&mut rng) % 12;
+            let amount = 1 + lcg(&mut rng) % 100;
             let pri = (lcg(&mut rng) % 3) as u8;
             let id = format!("t{trial}p{k}");
             c.submit(&id, &format!("b{s}"), &format!("b{r}"), amount, pri)
