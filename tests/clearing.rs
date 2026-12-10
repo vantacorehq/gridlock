@@ -227,16 +227,13 @@ fn batch_cancel_scales_to_large_queues_and_preserves_remaining_order() {
         c.submit(&format!("p{i}"), "A", receiver, 1, 0).unwrap();
     }
 
-    let ids: Vec<String> = (0..10_000)
-        .step_by(2)
-        .map(|i| format!("p{i}"))
-        .collect();
+    let ids: Vec<String> = (0..10_000).step_by(2).map(|i| format!("p{i}")).collect();
     let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
     assert_eq!(c.cancel_many(refs), Ok(5_000));
     assert_eq!(c.queue_len(), 5_000);
-    assert!(c.queued().all(|payment| {
-        payment.id[1..].parse::<usize>().is_ok_and(|i| i % 2 == 1)
-    }));
+    assert!(c
+        .queued()
+        .all(|payment| { payment.id[1..].parse::<usize>().is_ok_and(|i| i % 2 == 1) }));
 }
 
 #[test]
