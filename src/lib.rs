@@ -205,6 +205,22 @@ impl Clearing {
         Ok(())
     }
 
+    /// Cancel several queued payments atomically.
+    ///
+    /// Every requested id must still be queued. If any id is unknown or already
+    /// settled/cancelled, the operation returns `Error::NotQueued` and
+    /// leaves the entire queue unchanged. Duplicate ids in the input are
+    /// treated as one request.
+    pub fn cancel_many<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) -> Result<usize, Error> {
+        let ids: BTreeSet<&str> = ids.into_iter().collect();
+        if ids.iter().any(|id| !self.queue.iter().any(|slot| slot.payment.id == *id)) {
+            return Err(Error::NotQueued);
+        }
+        let before = self.queue.len();
+        self.queue.retain(|slot| !ids.contains(slot.payment.id.as_str()));
+        Ok(before - self.queue.len())
+    }
+
     /// Central-bank funds. Increases the position. Does not raise the credit line.
     pub fn inject(&mut self, name: &str, amount: u64) -> Result<(), Error> {
         if amount == 0 {
