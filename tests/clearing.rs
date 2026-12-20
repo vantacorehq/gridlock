@@ -54,6 +54,29 @@ fn cycle_settles_with_zero_balances() {
 }
 
 #[test]
+fn maximum_width_cycle_settles_without_intermediate_balance_overflow() {
+    let mut c = Clearing::new();
+    open3(&mut c, 0);
+    let amount = u64::MAX;
+    c.submit("ab-max", "A", "B", amount, 0).unwrap();
+    c.submit("bc-max", "B", "C", amount, 0).unwrap();
+    c.submit("ca-max", "C", "A", amount, 0).unwrap();
+
+    let report = c.resolve_with(0);
+    assert!(report.complete, "the fully covered cycle needs no search");
+    assert_eq!(report.amount, u128::from(amount) * 3);
+    assert_eq!(report.settled, vec![
+        "ab-max".to_string(),
+        "bc-max".to_string(),
+        "ca-max".to_string(),
+    ]);
+    assert_eq!(c.position("A").unwrap(), 0);
+    assert_eq!(c.position("B").unwrap(), 0);
+    assert_eq!(c.position("C").unwrap(), 0);
+    assert_eq!(sum(&c), 0);
+}
+
+#[test]
 fn bilateral_net_settles_when_gross_cannot() {
     let mut c = Clearing::new();
     c.open("A", 10, 0).unwrap();
