@@ -1,5 +1,9 @@
 # GRIDLOCK
 
+
+<p align="center">
+  <img src="docs/architecture.svg" alt="RTGS liquidity-saving settlement" width="100%">
+</p>
 A deterministic queued-clearing engine for liquidity-saving batch settlement.
 
 Gridlock evaluates queued payments as a simultaneous batch. Funds received inside a candidate batch can be reused to fund another payment, allowing cycles to settle even when no participant has enough liquidity to send first in gross sequence.
