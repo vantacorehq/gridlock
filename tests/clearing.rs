@@ -65,11 +65,14 @@ fn maximum_width_cycle_settles_without_intermediate_balance_overflow() {
     let report = c.resolve_with(0);
     assert!(report.complete, "the fully covered cycle needs no search");
     assert_eq!(report.amount, u128::from(amount) * 3);
-    assert_eq!(report.settled, vec![
-        "ab-max".to_string(),
-        "bc-max".to_string(),
-        "ca-max".to_string(),
-    ]);
+    assert_eq!(
+        report.settled,
+        vec![
+            "ab-max".to_string(),
+            "bc-max".to_string(),
+            "ca-max".to_string(),
+        ]
+    );
     assert_eq!(c.position("A").unwrap(), 0);
     assert_eq!(c.position("B").unwrap(), 0);
     assert_eq!(c.position("C").unwrap(), 0);
