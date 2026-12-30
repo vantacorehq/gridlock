@@ -88,7 +88,7 @@ cargo test
 cargo bench --bench solve
 ```
 
-No runtime dependencies. The benchmark measures the full-cycle shortcut and offset branch-and-bound path over 51 deterministic rounds, reporting p50/p99 resolution latency, resolutions per second, and explored nodes. CI archives release measurements from Ubuntu; the fixture is in-memory and does not represent network or settlement-system I/O.
+No runtime dependencies. The benchmark measures the full-cycle shortcut and offset branch-and-bound path over 51 deterministic rounds, reporting nearest-rank p50/p99 resolution latency over 51 rounds, resolutions per second, and explored nodes (p99 is the maximum sample, not a production SLO estimate). CI archives release measurements from Ubuntu; the fixture is in-memory and does not represent network or settlement-system I/O.
 
 ## License
 
