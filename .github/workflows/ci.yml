@@ -32,3 +32,13 @@ jobs:
         run: cargo test --release --all-targets
       - name: Test documentation examples
         run: cargo test --doc
+      - name: Run settlement throughput and latency benchmark
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo bench --bench solve | tee gridlock-benchmark.txt
+      - name: Upload settlement benchmark measurements
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gridlock-benchmarks
+          path: gridlock-benchmark.txt
+          retention-days: 30
