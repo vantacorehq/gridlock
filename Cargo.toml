@@ -9,3 +9,7 @@ description = "Queued RTGS with an exact liquidity-saving offset. Minor units. A
 [[bin]]
 name = "gridlock"
 path = "src/main.rs"
+
+[[bench]]
+name = "solve"
+harness = false
