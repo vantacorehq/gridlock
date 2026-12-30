@@ -85,9 +85,10 @@ Gridlock is a single-threaded clearing component. It is not a network server, IS
 
 ```bash
 cargo test
+cargo bench --bench solve
 ```
 
-No runtime dependencies.
+No runtime dependencies. The benchmark measures the full-cycle shortcut and offset branch-and-bound path over 51 deterministic rounds, reporting p50/p99 resolution latency, resolutions per second, and explored nodes. CI archives release measurements from Ubuntu; the fixture is in-memory and does not represent network or settlement-system I/O.
 
 ## License
 
