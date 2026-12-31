@@ -194,7 +194,6 @@ impl fmt::Display for CmdError {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,7 +213,10 @@ mod tests {
     fn cancel_many_removes_requested_payments_and_preserves_queue_order() {
         let mut clearing = queued_book();
         command(&mut clearing, "cancel-many p1 p3 p1").unwrap();
-        let ids: Vec<_> = clearing.queued().map(|payment| payment.id.as_str()).collect();
+        let ids: Vec<_> = clearing
+            .queued()
+            .map(|payment| payment.id.as_str())
+            .collect();
         assert_eq!(ids, vec!["p2"]);
     }
 
@@ -222,7 +224,10 @@ mod tests {
     fn cancel_many_is_atomic_when_any_id_is_missing() {
         let mut clearing = queued_book();
         assert!(command(&mut clearing, "cancel-many p1 missing").is_err());
-        let ids: Vec<_> = clearing.queued().map(|payment| payment.id.as_str()).collect();
+        let ids: Vec<_> = clearing
+            .queued()
+            .map(|payment| payment.id.as_str())
+            .collect();
         assert_eq!(ids, vec!["p1", "p2", "p3"]);
     }
 
