@@ -89,6 +89,14 @@ fn command(c: &mut Clearing, line: &str) -> Result<(), CmdError> {
             end(parts)?;
             c.cancel(id)?;
         }
+        "cancel-many" => {
+            let ids: Vec<&str> = parts.collect();
+            if ids.is_empty() {
+                return Err(CmdError::Syntax);
+            }
+            let cancelled = c.cancel_many(ids.iter().copied())?;
+            println!("cancelled {cancelled}");
+        }
         "inject" => {
             let name = parts.next().ok_or(CmdError::Syntax)?;
             let amount = parse_u64(parts.next().ok_or(CmdError::Syntax)?)?;
@@ -166,6 +174,7 @@ fn parse_u8(s: &str) -> Result<u8, CmdError> {
     s.parse().map_err(|_| CmdError::Syntax)
 }
 
+#[derive(Debug)]
 enum CmdError {
     Syntax,
     Engine(Error),
@@ -183,5 +192,50 @@ impl fmt::Display for CmdError {
             CmdError::Syntax => f.write_str("bad command"),
             CmdError::Engine(e) => fmt::Display::fmt(e, f),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queued_book() -> Clearing {
+        let mut clearing = Clearing::new();
+        clearing.open("A", 100, 0).unwrap();
+        clearing.open("B", 0, 0).unwrap();
+        clearing.open("C", 0, 0).unwrap();
+        clearing.submit("p1", "A", "B", 10, 0).unwrap();
+        clearing.submit("p2", "A", "C", 20, 0).unwrap();
+        clearing.submit("p3", "A", "B", 30, 0).unwrap();
+        clearing
+    }
+
+    #[test]
+    fn cancel_many_removes_requested_payments_and_preserves_queue_order() {
+        let mut clearing = queued_book();
+        command(&mut clearing, "cancel-many p1 p3 p1").unwrap();
+        let ids: Vec<_> = clearing
+            .queued()
+            .map(|payment| payment.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["p2"]);
+    }
+
+    #[test]
+    fn cancel_many_is_atomic_when_any_id_is_missing() {
+        let mut clearing = queued_book();
+        assert!(command(&mut clearing, "cancel-many p1 missing").is_err());
+        let ids: Vec<_> = clearing
+            .queued()
+            .map(|payment| payment.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["p1", "p2", "p3"]);
+    }
+
+    #[test]
+    fn cancel_many_requires_at_least_one_id() {
+        let mut clearing = queued_book();
+        assert!(command(&mut clearing, "cancel-many").is_err());
+        assert_eq!(clearing.queue_len(), 3);
     }
 }

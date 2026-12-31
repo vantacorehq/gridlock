@@ -68,6 +68,7 @@ The command language supports:
 open NAME BALANCE CREDIT_LIMIT
 pay ID SENDER RECEIVER AMOUNT [PRIORITY]
 cancel ID
+cancel-many ID [ID ...]
 inject NAME AMOUNT
 resolve [BUDGET]
 show
@@ -77,7 +78,7 @@ Names and ids are 1–64 byte tokens containing letters, digits, `. _ - :`.
 
 ## State invariants and scope
 
-Settlement preserves the sum of all bank positions. `cancel` removes a queued payment; `inject` adds central-bank funds. Payment ids are never reused.
+Settlement preserves the sum of all bank positions. `cancel` removes one queued payment. `cancel-many` atomically removes several queued payments; if any id is missing or no longer queued, nothing is removed. Duplicate ids are treated as one request. `inject` adds central-bank funds. Payment ids are never reused.
 
 Gridlock is a single-threaded clearing component. It is not a network server, ISO 20022 implementation, multi-currency engine, general ledger, or complete RTGS platform. It does not model clocks, credit-line interest, partial settlement, or a gridlock auction.
 
