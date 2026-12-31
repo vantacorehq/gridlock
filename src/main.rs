@@ -174,6 +174,7 @@ fn parse_u8(s: &str) -> Result<u8, CmdError> {
     s.parse().map_err(|_| CmdError::Syntax)
 }
 
+#[derive(Debug)]
 enum CmdError {
     Syntax,
     Engine(Error),
