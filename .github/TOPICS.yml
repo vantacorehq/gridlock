@@ -1,0 +1,7 @@
+# Mirror these values into the GitHub repository Topics setting.
+topics:
+  - payment-clearing
+  - liquidity-management
+  - financial-infrastructure
+  - optimization
+  - rust
